@@ -1,0 +1,14 @@
+// Verilog-A Behavioral Source
+// Non-linear memristive RC element
+// I(p,n) = V(p,n)/R + V(p,n)^3
+
+module analog_core(p, n);
+    inout p, n;
+    electrical p, n;
+
+    parameter real r_val = 50.0;
+
+    analog begin
+        I(p, n) <+ V(p, n) / r_val + pow(V(p, n), 3.0);
+    end
+endmodule

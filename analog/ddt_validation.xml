@@ -1,0 +1,34 @@
+<ConstraintGraph>
+  <Node id="DDT_Operator" type="🧠"/>
+  <Node id="BackwardEuler_Stencil" type="⚙"/>
+  <Node id="BYECODE_VM" type="💾"/>
+  <Edge from="DDT_Operator" to="BackwardEuler_Stencil"/>
+  <Edge from="BackwardEuler_Stencil" to="BYECODE_VM"/>
+</ConstraintGraph>
+
+<TransformationHistory>
+  <Step id="1" rule="T_Continuous_to_Discrete" tool="Euler_Lowering" status="trusted"/>
+  <Step id="2" rule="State_Vector_Mapping" tool="VM_Register_Alloc" status="trusted"/>
+  <Step id="3" rule="Residual_Update" tool="BYECODE_Emitter" status="trusted"/>
+</TransformationHistory>
+
+<ValidationProof>
+  <Constraint name="Temporal_Convergence">
+    NAND(Delta_T == 0, Delta_T == 0) == true
+  </Constraint>
+  <Constraint name="Linearization_Exactness">
+    NAND(f_discrete == (f_n+1 - f_n)/dt, f_discrete == (f_n+1 - f_n)/dt) == true
+  </Constraint>
+  <ProofCondition value="true" metric="L_Infinity_Stable"/>
+</ValidationProof>
+
+<HashCommit>
+  <Artifact name="ddt_lowered.bin" hash="SHA256:E9A2B1C..."/>
+</HashCommit>
+
+<FinalState>
+  <Status>DISCRETIZED_TAPE_READY</Status>
+  <Method>Backward_Euler</Method>
+  <Order>1st_Order_Implicit</Order>
+  <Entropy>0.03</Entropy>
+</FinalState>

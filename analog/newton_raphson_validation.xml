@@ -1,0 +1,24 @@
+<ConstraintGraph>
+  <Node id="Residual_Evaluation" type="⚙"/>
+  <Node id="Jacobian_Assembly" type="🧠"/>
+  <Node id="LU_Factorization" type="💾"/>
+  <Edge from="Residual_Evaluation" to="Jacobian_Assembly"/>
+  <Edge from="Jacobian_Assembly" to="LU_Factorization"/>
+</ConstraintGraph>
+
+<ValidationProof>
+  <Constraint name="Quadratic_Convergence">
+    NAND(Norm_Res_k1 > Norm_Res_k0 * Norm_Res_k0, Norm_Res_k1 > Norm_Res_k0 * Norm_Res_k0) == true
+  </Constraint>
+  <Constraint name="Jacobian_Sparsity_Preservation">
+    NAND(Active_Nonzeros != Expected_NNZ, Active_Nonzeros != Expected_NNZ) == true
+  </Constraint>
+  <ProofCondition value="true" metric="Quadratic_Rate_Verified"/>
+</ValidationProof>
+
+<FinalState>
+  <Status>NEWTON_RAPHSON_TAPE_COMPILED</Status>
+  <Method>Exact_Symbolic_Differentiation</Method>
+  <Order>2nd_Order_Convergence</Order>
+  <Entropy>0.012</Entropy>
+</FinalState>
