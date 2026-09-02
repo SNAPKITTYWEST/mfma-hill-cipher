@@ -76,6 +76,11 @@ mfma-hill-cipher/
 │   └── run_innovus.sh                       # Innovus wrapper with logging
 ├── verification/
 │   └── test_exactness.cpp                   # FP32 roundtrip, exhaustive Barrett
+├── compiler/
+│   ├── byecode_emitter.mojo                 # Mojo bytecode emitter (bit-packing)
+│   ├── byecode_compiler.mojo                # Compiler driver (residual, DDT, Jacobian)
+│   ├── byecode_prog.mem                     # Combined FPGA binary (.mem)
+│   └── COMPILER_SPEC.md                     # Compiler architecture spec
 ├── config/
 │   └── field_params.json                    # p=4194301, μ=4194305, Barrett params
 ├── gds/
@@ -359,6 +364,76 @@ As `Δt → 0`, `C/Δt → ∞`, guaranteeing strict diagonal dominance for nume
 |-----|--------|-------|
 | DDT Lowering | Backward-Euler | 1st order implicit |
 | Newton-Raphson | Exact symbolic differentiation | 2nd order convergence |
+
+---
+
+## Mojo Bytecode Compiler
+
+The BYECODE compiler is implemented in Modular's Mojo language, combining Python-like syntax with systems-level memory control for deterministic bit-packing into 32-bit execution words.
+
+### Compilation Pipeline
+
+```
+Analog Source Text (I = C * ddt(V) + V/R + V^3)
+    │
+    ▼
+┌─────────────────────┐
+│ Lexical Analysis    │ Tokenize ddt(), pow(), variables
+└─────────┬───────────┘
+          │
+          ▼
+┌─────────────────────┐
+│ Semantic Lowering   │ ddt() → Backward-Euler stencils
+│                     │ pow(V,3) → 3V² Jacobian registers
+└─────────┬───────────┘
+          │
+          ▼
+┌─────────────────────┐
+│ Bitstream Emitter   │ 32-bit packed words → .mem / .bin
+└─────────┬───────────┘
+          │
+          ▼
+┌─────────────────────┐
+│ FPGA Ingestion      │ .mem → RAMB36E1 init → bitstream
+└─────────────────────┘
+```
+
+### Emitter API
+
+```mojo
+from byecode_emitter import BytecodeEmitter
+
+var emitter = BytecodeEmitter()
+
+# Arithmetic: Opcode [31:24], Rd [23:20], Ra [19:16], Rb [15:12]
+emitter.emit_arithmetic(0x22, 0x05, 0x03, 0x04)  # ADD r5, r3, r4
+
+# Immediate: Opcode [31:24], Rd [23:20], Imm [11:0]
+emitter.emit_immediate(0x12, 0x02, 0x248)         # LD_P r2, 50.0
+
+# Branch: Opcode [31:24], BranchID [11:0], Rd [23:20]
+emitter.emit_branch(0x10, 1, 0x01)                # LD_V r1, V(p,n)
+
+# Jacobian: Opcode [31:24], Rs [23:20], Row [11:6], Col [5:0]
+emitter.emit_jacobian(0x01, 0x01, 0x09)           # EMIT_JAC (1,1), r9
+```
+
+### FPGA Binary Ingestion
+
+| Step | Method | Result |
+|------|--------|--------|
+| Compile | `mojo byecode_compiler.mojo` | `output/byecode_prog.mem` |
+| Bind RTL | `-g_init_file=byecode_prog.mem` | BRAM pre-loaded at synthesis |
+| Execute | PC → 0x0000 on reset | Zero software overhead |
+
+### Compiled Streams
+
+| Stream | Instructions | Purpose |
+|--------|-------------|---------|
+| `residual.mem` | 7 | `I = V/R + V³` |
+| `ddt.mem` | 8 | `I_C = C/Δt × (V(t_{n+1}) - V(t_n))` |
+| `jacobian.mem` | 9 | `J = 1/R + 3V² + C/Δt` |
+| `byecode_prog.mem` | 24 | Combined FPGA binary |
 
 ---
 
