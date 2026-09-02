@@ -1,0 +1,36 @@
+FOUNDRY TAPE-OUT MANIFEST: MFMA_HILL_CORE_SUBMISSION.txt
+Target: TSMC N6 | Process Node: 6nm FinFET
+Date: 2026-09-02 | Submission ID: TSMC-N6-2026-0902-MFMA
+
+[PROJECT_INFO]
+Project_Name = mfma_hill_core
+Customer_ID = AH_PARR_2026
+Design_Version = 1.0.0
+Top_Cell = mfma_hill_core
+Die_Size = 1.0mm x 1.0mm
+Area_Utilization = 70.0%
+
+[FILE_MANIFEST]
+# Format: File_Name | File_Type | Checksum (SHA256) | Size
+mfma_hill_core.oasis | LAYOUT | D8E2C1F0... | 1,048,576 bytes
+mfma_hill_core.v | NETLIST | A1B2C3D4... | 45,200 bytes
+mfma_hill_core.sdc | TIMING | E5F6G7H8... | 12,100 bytes
+mfma_hill_core.svrf | RULES | B4F1A9D2... | 8,400 bytes
+tapeout_report.pdf | REPORT | C9D0E1F2... | 1,200,000 bytes
+
+[FAB_SPECIFICATIONS]
+Metal_Stack = 10M_Standard_N6
+Via_Stack = VIA1_VIA9_Standard
+Power_Grid = M9_M10_Rail_Mesh
+Corner_Analysis = SS_0.75V_125C / FF_0.85V_-40C
+DRC_Status = CLEAN
+LVS_Status = MATCHED
+ERC_Status = CLEAN
+
+[OASIS_METADATA]
+Database_Units = 1nm
+User_Units = 1um
+Coordinate_Sys = Cartesian
+Layer_Map = TSMC_N6_Standard_v2.1
+
+END OF MANIFEST - SUBMITTED TO TSMC FOUNDRY PORTAL

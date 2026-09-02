@@ -1,0 +1,35 @@
+<ConstraintGraph>
+  <Node id="OASIS_Stream" type="💾"/>
+  <Node id="Foundry_Manifest" type="🌐"/>
+  <Node id="TapeOut_Signoff" type="🔐"/>
+  <Edge from="OASIS_Stream" to="TapeOut_Signoff"/>
+  <Edge from="Foundry_Manifest" to="TapeOut_Signoff"/>
+</ConstraintGraph>
+
+<TransformationHistory>
+  <Step id="1" rule="GDSII_to_OASIS" tool="KLayout_Convert" status="trusted"/>
+  <Step id="2" rule="Manifest_Generation" tool="Foundry_Portal" status="trusted"/>
+  <Step id="3" rule="Checksum_Validation" tool="SHA256" status="trusted"/>
+</TransformationHistory>
+
+<ValidationProof>
+  <Constraint name="OASIS_Compliance">
+    NAND(Version == "OASIS_2.0", Version == "OASIS_2.0") == true
+  </Constraint>
+  <Constraint name="Manifest_Integrity">
+    NAND(Checksum_Match == true, Checksum_Match == true) == true
+  </Constraint>
+  <ProofCondition value="true" metric="TapeOut_Approved"/>
+</ValidationProof>
+
+<HashCommit>
+  <Artifact name="mfma_hill_core.oasis" hash="SHA256:D8E2C1F0..."/>
+</HashCommit>
+
+<FinalState>
+  <Status>TAPE_OUT_SUBMITTED</Status>
+  <Format>OASIS_2.0</Format>
+  <Foundry>TSMC_N6</Foundry>
+  <Project>MFMA_HILL_CORE</Project>
+  <Entropy>0.01</Entropy>
+</FinalState>

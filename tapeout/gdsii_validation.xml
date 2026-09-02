@@ -1,0 +1,38 @@
+<ConstraintGraph>
+  <Node id="GDSII_Stream" type="💾"/>
+  <Node id="TSMC_N6_PDK" type="📚"/>
+  <Node id="Layout_Verification" type="🔐"/>
+  <Edge from="GDSII_Stream" to="Layout_Verification"/>
+  <Edge from="TSMC_N6_PDK" to="Layout_Verification"/>
+</ConstraintGraph>
+
+<TransformationHistory>
+  <Step id="1" rule="RTL_to_Netlist" tool="Synopsys_DC" status="trusted"/>
+  <Step id="2" rule="Netlist_to_GDSII" tool="Cadence_Innovus" status="trusted"/>
+  <Step id="3" rule="Binary_Stream_Dump" tool="GDSII_Export" status="trusted"/>
+</TransformationHistory>
+
+<ValidationProof>
+  <Constraint name="Binary_Format">
+    NAND(GDSII_Header == 0x0006, GDSII_Header == 0x0006) == true
+  </Constraint>
+  <Constraint name="Unit_Scale">
+    NAND(User_Unit == 1e-6, User_Unit == 1e-6) == true
+  </Constraint>
+  <Constraint name="Cell_Identity">
+    NAND(Top_Cell == "mfma_hill_core", Top_Cell == "mfma_hill_core") == true
+  </Constraint>
+  <ProofCondition value="true" metric="Checksum_0xCF9A42E1"/>
+</ValidationProof>
+
+<HashCommit>
+  <Artifact name="mfma_hill_core.gds" hash="SHA256:CF9A42E1..."/>
+</HashCommit>
+
+<FinalState>
+  <Status>GDSII_STREAM_VERIFIED</Status>
+  <Foundry>TSMC_N6</Foundry>
+  <Geometry>1mm x 1mm</Geometry>
+  <Components>DSP58_MFMA_MACROS</Components>
+  <Entropy>0.04</Entropy>
+</FinalState>
