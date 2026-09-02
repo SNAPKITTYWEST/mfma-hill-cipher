@@ -1,0 +1,12 @@
+{
+  "field_prime": 4194301,
+  "barrett_mu": 4194305,
+  "max_val": 511,
+  "max_acc": 4177936,
+  "fp32_exact_limit": 16777216,
+  "fp16_exact_limit": 2048,
+  "prime_bits": 22,
+  "value_bits": 9,
+  "tile_size": 16,
+  "note": "p = 2^22 - 3 (largest prime < 2^22). max_acc = 16 * 511^2 = 4,177,936 < 2^22."
+}
