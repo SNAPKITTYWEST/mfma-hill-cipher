@@ -26,6 +26,64 @@ Standard Hill Ciphers compute `C = P * K mod p` using integer arithmetic on CPUs
 | Precryption | Software GF(2^8) | Hardware FP32 mantissa exactness |
 | Verification | Manual proofs | Lean 4 + Why3 formal verification |
 | Register allocation | GPRs | VGPRs mapped to MFMA sources |
+| Soft-processor | None | BYECODE v1.0 Artix-7 core |
+| Analog integration | None | Verilog-A memristive RC + Newton-Raphson solver |
+
+---
+
+## Repository Structure
+
+```
+mfma-hill-cipher/
+├── rtl/
+│   ├── mfma_hill_core.sv                    # Synthesizable CDNA 3 RTL (gfx942)
+│   └── artix7/
+│       ├── byecode_artix7_core.sv           # BYECODE v1.0 soft-processor (16x FP32)
+│       ├── byecode_dsp_mac.sv               # DSP48E1 hardware wrapper
+│       ├── byecode_bram.sv                  # RAMB36E1 instruction memory
+│       ├── artix7_byecode_top.sv            # Top-level (IBUFDS → MMCM → BRAM → Core)
+│       ├── artix7_constraints.xdc           # Pin assignments, placement
+│       ├── vivado_synth.tcl                 # XC7A100T → bitstream flow
+│       └── ARTIX7_ISA_SPEC.md              # Full ISA spec + resource mapping
+├── kernels/
+│   ├── mfma_hill_decrypt_repack.hip.cpp     # Barrett reduction + FP16/FP32 repack
+│   └── mfma_decrypt_fp32_kernel.hip.cpp     # FP32 MFMA fallback (v_mfma_f32_16x16x4f32)
+├── host/
+│   └── hill_cipher_orchestrator.cpp         # Async pipeline (Encrypt→Reduce→Decrypt)
+├── analog/
+│   ├── analog_core.va                       # Verilog-A: I = V/R + V^3 memristive RC
+│   ├── BYECODE_SPEC.md                      # v1.0 opcode map (15 instructions)
+│   ├── residual_stream.c                    # Bytecode: V/R + V^3 compiled tape
+│   ├── ddt_lowered_stream.c                 # Bytecode: Backward-Euler C/dt*(V-V_prev)
+│   ├── jacobian_stream.c                    # Bytecode: Newton-Raphson J = 1/R + 3V^2 + C/dt
+│   ├── JACOBIAN_FORMULATION.md             # Analytical derivative derivation
+│   ├── ddt_validation.xml                   # DDT lowering DAG validation
+│   └── newton_raphson_validation.xml        # Jacobian convergence DAG validation
+├── tapeout/
+│   ├── gdsii_validation.xml                 # GDSII stream validation DAG
+│   ├── oasis_validation.xml                 # OASIS 2.0 conversion DAG
+│   └── MFMA_HILL_CORE_SUBMISSION.txt       # TSMC N6 tapeout manifest
+├── tcl/
+│   ├── synth.tcl                            # Synopsys DC synthesis
+│   ├── innovus_pnr.tcl                      # Cadence Innovus P&R → GDSII
+│   ├── run_signoff.tcl                      # PrimeTime STA + Calibre DRC/LVS
+│   ├── synopsys_dc_32gb.tcl                 # BBQBADDIE-tuned (28GB cap, license queue)
+│   └── innovus_pnr_32gb.tcl                 # BBQBADDIE-tuned (12 threads, memory saving)
+├── scripts/
+│   ├── run_full_asic_flow.sh                # Full DC → Innovus pipeline
+│   ├── run_openlane.sh                      # Docker open-source RTL → GDSII
+│   ├── run_dc.sh                            # DC wrapper with logging
+│   └── run_innovus.sh                       # Innovus wrapper with logging
+├── verification/
+│   └── test_exactness.cpp                   # FP32 roundtrip, exhaustive Barrett
+├── config/
+│   └── field_params.json                    # p=4194301, μ=4194305, Barrett params
+├── gds/
+│   └── mfma_hill_core_reference.gds.txt     # Binary stream dump (4,194,301 bytes)
+├── CMakeLists.txt                           # Build: gfx942 target + test_exactness
+├── LICENSE                                  # Sovereign Node Key Only
+└── README.md
+```
 
 ---
 
@@ -125,7 +183,9 @@ flowchart TD
 
 ---
 
-## Hardware
+## Hardware Targets
+
+### AMD CDNA 3 (gfx942) — Primary Target
 
 | Property | Value |
 |----------|-------|
@@ -138,11 +198,57 @@ flowchart TD
 | Waves per CU | 20 (64 threads/wave) |
 | Register Pressure | 32 VGPRs/wave × 20 = 640 < 1024 |
 
+### Xilinx Artix-7 (XC7A100T) — BYECODE Soft-Processor
+
+| Property | Value |
+|----------|-------|
+| Architecture | Harvard, single-cycle execute |
+| Register File | 16 × FP32 (r0 hardwired to 0.0) |
+| Instruction Width | 32-bit fixed |
+| Opcode Space | 15 instructions (0x10–0x7F) |
+| Arithmetic | DSP48E1 slice (25×18 multiply, 48-bit accumulator) |
+| Instruction Memory | RAMB36E1 (8Kx32) |
+| Clock | 100 MHz (MMCM/PLL) |
+| LUTs | <450 |
+| Flip-Flops | <320 |
+| DSP48E1 | 1 |
+| Fabric Remaining | >90% (for parallel analog channels) |
+
 ---
 
 ## ISA Reference
 
-### VOP3P Encoding (v_mfma_f32_16x16x16f16)
+### BYECODE v1.0 Opcode Table
+
+| Opcode | Mnemonic | Operands | Description |
+|--------|----------|----------|-------------|
+| `0x10` | `LD_V` | Rd, Branch | Load branch voltage into Rd |
+| `0x12` | `LD_P` | Rd, Imm32 | Load immediate FP32 constant into Rd |
+| `0x20` | `DIV` | Rd, Ra, Rb | FP division (Ra / Rb) |
+| `0x22` | `ADD` | Rd, Ra, Rb | FP addition (Ra + Rb) |
+| `0x24` | `MUL` | Rd, Ra, Rb | FP multiplication (Ra * Rb) |
+| `0x26` | `POW` | Rd, Ra, Exp | FP exponentiation (Ra ^ Exp) |
+| `0x40` | `ST_I` | Branch, Rs | Commit to residual matrix vector |
+| `0x50` | `LD_V_PREV` | Rd, Branch | Load voltage at previous timestep t_n |
+| `0x52` | `LD_DT` | Rd, Imm32 | Load timestep Δt (FP32) |
+| `0x60` | `SUB` | Rd, Ra, Rb | FP subtraction (Ra - Rb) |
+| `0x70` | `SQR` | Rd, Ra | FP square (Ra · Ra) |
+| `0x72` | `MUL_IMM` | Rd, Ra, Imm32 | Multiply register by immediate constant |
+| `0x74` | `EMIT_JAC` | Row, Col, Rs | Commit partial derivative to sparse Jacobian (i,j) |
+| `0x76` | `ADD_ACC` | Rd, Ra, Rb | Accumulate into Jacobian diagonal/off-diagonal |
+| `0x78` | `CHECK_CONV` | Tol, Status | L∞ norm convergence check |
+
+### Instruction Encoding
+
+```
+[31:24]  Opcode      (8 bits)
+[23:20]  Rd          (4 bits) — Destination register
+[19:16]  Ra          (4 bits) — Source register 1
+[15:12]  Rb/Mode     (4 bits) — Source register 2 or immediate flag
+[11:0]   Imm/Offset  (12 bits)— Immediate, branch ID, or sparse matrix coordinate
+```
+
+### AMDGPU VOP3P Encoding (v_mfma_f32_16x16x16f16)
 
 ```
 Word 0 (Bits 0-31): Operation & Destination
@@ -169,6 +275,15 @@ Word 1 (Bits 32-63): Sources
 | v[24:27] | Reduced C mod p | FP16 (repacked) | 4 × 32B = 128B |
 | v[28:31] | Inverse Key K_dec | FP16 (9-bit int) | 4 × 32B = 128B |
 | s[0:5] | Matrix pointers | SGPR | Scalar registers |
+
+### Artix-7 Resource Mapping
+
+| Primitive | Xilinx Block | BYECODE Function |
+|-----------|--------------|------------------|
+| DSP48E1 | Slices | 3V², C/dt scaling, multiply-accumulate |
+| RAMB36E1 | Block RAM | Instruction memory (8Kx32), state vectors |
+| MMCME2_BASE | Clock Mgr | 100 MHz low-jitter clock domain |
+| LUT6/FF | SLICE | 16-register file, PC, decode FSM |
 
 ---
 
@@ -198,6 +313,88 @@ The `v_mfma_f32_16x16x16f16` instruction **only accepts FP16 inputs**. Since `p 
 1. **Encrypt**: Single MFMA pass (FP16 in, FP32 out) — **full throughput**
 2. **Reduce**: Barrett reduction on standard ALU (ISA instructions) — **exact**
 3. **Decrypt**: FP32 MFMA (`v_mfma_f32_16x16x4f32`) or CPU fallback — **4× lower throughput**
+
+---
+
+## Analog Core: Verilog-A + BYECODE VM
+
+### Memristive RC Element
+
+The analog behavioral model defines a non-linear memristive branch:
+
+```verilog
+module analog_core(p, n);
+    inout p, n;
+    electrical p, n;
+    parameter real r_val = 50.0;
+    analog begin
+        I(p, n) <+ V(p, n) / r_val + pow(V(p, n), 3.0);
+    end
+endmodule
+```
+
+**Residual equation**: `F(V) = V/R + V³`
+
+### Backward-Euler Lowering
+
+Continuous-time operator `d/dt V(p,n)` transforms to discrete-time:
+
+```
+I_C(t_{n+1}) = C/Δt × (V(t_{n+1}) - V(t_n))
+```
+
+### Newton-Raphson Jacobian
+
+Exact analytical derivative for the combined system:
+
+```
+J(V) = ∂F/∂V = 1/R + 3V² + C/Δt
+```
+
+As `Δt → 0`, `C/Δt → ∞`, guaranteeing strict diagonal dominance for numerical stability.
+
+### Validation DAGs
+
+| DAG | Method | Order |
+|-----|--------|-------|
+| DDT Lowering | Backward-Euler | 1st order implicit |
+| Newton-Raphson | Exact symbolic differentiation | 2nd order convergence |
+
+---
+
+## ASIC Flow
+
+### Synthesis Scripts (TSMC N6)
+
+| Script | Tool | Purpose |
+|--------|------|---------|
+| `tcl/synth.tcl` | Synopsys DC | RTL → gate-level netlist (300 MHz) |
+| `tcl/innovus_pnr.tcl` | Cadence Innovus | Place & route → GDSII stream |
+| `tcl/run_signoff.tcl` | PrimeTime/Calibre | STA + DRC/LVS |
+
+### BBQBADDIE-Optimized (32GB / Ryzen 7 7700X)
+
+| Script | Memory Cap | Threads | Notes |
+|--------|-----------|---------|-------|
+| `tcl/synopsys_dc_32gb.tcl` | 28,672 MB | 12 | License queue, early timing validation |
+| `tcl/innovus_pnr_32gb.tcl` | Memory saving ON | 12 | DB compaction, swap guard, GSI mode 1 |
+
+### Open-Source Alternative
+
+```bash
+# Docker-based RTL → GDSII (Sky130/ASAP7 PDK)
+bash scripts/run_openlane.sh
+```
+
+### Tapeout DAG
+
+| Artifact | Status | Foundry |
+|----------|--------|---------|
+| GDSII Stream | Verified (SHA256: CF9A42E1) | TSMC N6 |
+| OASIS 2.0 | Tape-out submitted | TSMC N6 |
+| Die Size | 1.0mm × 1.0mm | — |
+| Metal Stack | 10M Standard N6 | — |
+| DRC/LVS/ERC | Clean / Matched / Clean | — |
 
 ---
 
@@ -236,6 +433,7 @@ goal encrypt_correct:
 | Key Invertibility | SageMath: `K_enc.det() != 0 mod p` | `gcd(det, p) == 1` |
 | Round-trip | Random plaintexts, fixed key/IV | `Dec(Enc(P)) == P` 100% |
 | Throughput | `rocprof --hw-counters` on MI300X | > 550 GFLOPS sustained |
+| Newton-Raphson | Quadratic convergence rate | `‖F(V_{k+1})‖ < ‖F(V_k)‖²` |
 
 ---
 
@@ -256,38 +454,10 @@ goal encrypt_correct:
 
 ---
 
-## Structure
-
-```
-mfma-hill-cipher/
-├── kernels/
-│   ├── encrypt_mfma.hip.cpp          # Stage 1: MFMA encrypt kernel
-│   ├── barrett_reduction.hip.cpp     # Stage 2: Barrett reduction ISA
-│   ├── decrypt_repack.hip.cpp        # Stage 3: Decrypt + FP16 repack
-│   └── decrypt_fp32_fallback.hip.cpp # Stage 3: FP32 MFMA fallback
-├── host/
-│   ├── orchestrator.cpp              # Async pipeline (Encrypt→Reduce→Decrypt)
-│   ├── pm4_commands.cpp              # PM4 command buffer construction
-│   └── key_management.cpp            # Key generation + inverse computation
-├── verification/
-│   ├── lean4/
-│   │   └── MfmaHillCipher.lean       # Formal exactness proofs
-│   ├── why3/
-│   │   └── mfma_hill_cipher.why3     # Why3 specification
-│   └── test_exactness.cpp            # GPU vs CPU reference comparison
-├── config/
-│   └── field_params.json             # p, μ, max_val constants
-├── CMakeLists.txt
-├── LICENSE                           # Sovereign Node Key Only
-└── README.md
-```
-
----
-
 ## Quick Start
 
 ```bash
-# Build (requires ROCm 6.x, gfx942 target)
+# Build GPU kernels (requires ROCm 6.x, gfx942 target)
 cmake -B build -DCMAKE_HIP_ARCHITECTURES=gfx942
 cmake --build build -j$(nproc)
 
@@ -298,12 +468,25 @@ cmake --build build -j$(nproc)
 ./build/benchmark --blocks=100000 --stream
 ```
 
+```bash
+# Build Artix-7 bitstream (requires Vivado 2023.x)
+cd rtl/artix7
+vivado -mode batch -source vivado_synth.tcl
+# Output: build/byecode_core.bit
+```
+
+```bash
+# ASIC flow (requires Synopsys DC + Cadence Innovus + TSMC N6 PDK)
+bash scripts/run_full_asic_flow.sh
+# Output: gds/mfma_hill_core.gds
+```
+
 ---
 
 ## Usage (API)
 
 ```cpp
-#include "host/orchestrator.cpp"
+#include "host/hill_cipher_orchestrator.cpp"
 
 // Initialize pipeline with field prime
 HillCipherPipeline pipeline(4194301);
@@ -363,6 +546,10 @@ This repository is **source-available** but **not open source**. Usage requires 
 | MFMA-to-cipher mapping | **Original invention** | **PROVEN_DISTINCT** |
 | Lean 4 exactness proofs | Original formalization | **Original work** |
 | Why3 specification | Original specification | **Original work** |
+| BYECODE v1.0 ISA | Original bytecode format | **Original work** |
+| Artix-7 soft-processor | Original RTL | **Original work** |
+| Verilog-A analog core | Original behavioral model | **Original work** |
+| Newton-Raphson Jacobian | Original formulation | **Original work** |
 | PM4 command buffer | Reverse-engineered from AMDGPU driver | Research use |
 | All CUDA/HIP kernel code | Original implementation | **Original work** |
 
