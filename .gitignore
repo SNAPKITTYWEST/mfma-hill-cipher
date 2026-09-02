@@ -1,0 +1,9 @@
+logs/
+reports/
+netlist/
+gds/
+build/
+*.o
+*.so
+*.a
+*.exe
